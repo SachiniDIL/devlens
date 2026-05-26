@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { generateHeatmap, HEATMAP_MONTHS } from "../data";
+import { useQuery } from "@tanstack/react-query";
 
 const HEAT_COLORS = ["#ebedf0", "#9be9a8", "#40c463", "#30a14e", "#216e39"];
 
@@ -26,32 +26,108 @@ function StatTile({ label, value }: { label: string; value: string }) {
   );
 }
 
+function StatSkeleton() {
+  return (
+    <div className="bg-white border border-zinc-200 rounded-xl px-5 py-4 animate-pulse">
+      <div className="h-2.5 w-24 bg-zinc-100 rounded mb-2" />
+      <div className="h-6 w-16 bg-zinc-100 rounded" />
+    </div>
+  );
+}
+
+async function fetchContributions(username: string): Promise<Record<string, number>> {
+  const res = await fetch(`/api/contributions/${encodeURIComponent(username)}`);
+  if (!res.ok) throw new Error(`Failed to load contributions`);
+  return res.json();
+}
+
+// Build a 52-week × 7-day grid from a date→count map.
+// Returns { grid, startDate } where startDate is the Sunday that begins week 0.
+function buildGrid(data: Record<string, number>): {
+  grid: number[][];
+  startDate: Date;
+  months: { label: string; week: number }[];
+} {
+  const WEEKS = 52;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  // Find the most recent Saturday (end of last complete week) or today
+  const endDate = new Date(today);
+  // Advance to next Saturday so the grid ends on a Saturday column
+  const daysUntilSat = (6 - endDate.getDay() + 7) % 7;
+  endDate.setDate(endDate.getDate() + daysUntilSat);
+
+  // Start date: WEEKS * 7 days before the end Saturday's Sunday
+  const startDate = new Date(endDate);
+  startDate.setDate(endDate.getDate() - WEEKS * 7 + 1);
+  // Snap back to the Sunday of that week
+  startDate.setDate(startDate.getDate() - startDate.getDay());
+
+  const grid: number[][] = [];
+  const cursor = new Date(startDate);
+
+  for (let w = 0; w < WEEKS; w++) {
+    const col: number[] = [];
+    for (let d = 0; d < 7; d++) {
+      const iso = cursor.toISOString().slice(0, 10);
+      col.push(data[iso] ?? 0);
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    grid.push(col);
+  }
+
+  // Compute month label positions
+  const months: { label: string; week: number }[] = [];
+  const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  let lastMonth = -1;
+  const labelCursor = new Date(startDate);
+  for (let w = 0; w < WEEKS; w++) {
+    const m = labelCursor.getMonth();
+    if (m !== lastMonth) {
+      months.push({ label: MONTH_NAMES[m], week: w });
+      lastMonth = m;
+    }
+    labelCursor.setDate(labelCursor.getDate() + 7);
+  }
+
+  return { grid, startDate, months };
+}
+
 export default function ActivityTab({ username }: { username: string }) {
   const [hover, setHover] = useState<{ w: number; d: number; count: number } | null>(null);
 
-  const heatmap = useMemo(() => generateHeatmap(username), [username]);
+  const { data: contributions, isPending } = useQuery({
+    queryKey: ["contributions", username],
+    queryFn: () => fetchContributions(username),
+    staleTime: 1000 * 60 * 30,
+    retry: false,
+  });
 
-  const total = useMemo(() => heatmap.flat().reduce((a, b) => a + b, 0), [heatmap]);
+  const { grid, months } = useMemo(() => {
+    if (!contributions) return { grid: Array.from({ length: 52 }, () => Array(7).fill(0)), months: [] };
+    return buildGrid(contributions);
+  }, [contributions]);
+
+  const total = useMemo(() => grid.flat().reduce((a, b) => a + b, 0), [grid]);
 
   const longestStreak = useMemo(() => {
     let best = 0;
     let cur = 0;
-    heatmap.forEach((week) => {
+    grid.forEach((week) => {
       week.forEach((d) => {
-        if (d > 0) {
-          cur += 1;
-          best = Math.max(best, cur);
-        } else cur = 0;
+        if (d > 0) { cur += 1; best = Math.max(best, cur); }
+        else cur = 0;
       });
     });
     return best;
-  }, [heatmap]);
+  }, [grid]);
 
   const busiestDay = useMemo(() => {
     let max = 0;
-    heatmap.forEach((w) => w.forEach((d) => (max = Math.max(max, d))));
+    grid.forEach((w) => w.forEach((d) => (max = Math.max(max, d))));
     return max;
-  }, [heatmap]);
+  }, [grid]);
 
   const CELL = 12;
   const GAP = 3;
@@ -63,9 +139,19 @@ export default function ActivityTab({ username }: { username: string }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-3 gap-4">
-        <StatTile label="Contributions, last year" value={total.toLocaleString()} />
-        <StatTile label="Longest streak" value={`${longestStreak} days`} />
-        <StatTile label="Busiest day" value={`${busiestDay} commits`} />
+        {isPending ? (
+          <>
+            <StatSkeleton />
+            <StatSkeleton />
+            <StatSkeleton />
+          </>
+        ) : (
+          <>
+            <StatTile label="Contributions, last year" value={total.toLocaleString()} />
+            <StatTile label="Longest streak" value={`${longestStreak} days`} />
+            <StatTile label="Busiest day" value={`${busiestDay} commits`} />
+          </>
+        )}
       </div>
 
       <div className="bg-white border border-zinc-200 rounded-xl p-7">
@@ -78,9 +164,9 @@ export default function ActivityTab({ username }: { username: string }) {
           <div className="inline-block min-w-full">
             {/* Month labels */}
             <div className="relative ml-8" style={{ width: gridW, height: 16 }}>
-              {HEATMAP_MONTHS.map((m) => (
+              {months.map((m) => (
                 <span
-                  key={m.label}
+                  key={`${m.label}-${m.week}`}
                   className="absolute text-[11px] text-zinc-500"
                   style={{ left: m.week * (CELL + GAP) }}
                 >
@@ -108,9 +194,9 @@ export default function ActivityTab({ username }: { username: string }) {
 
               {/* Cells */}
               <svg width={gridW} height={gridH} className="shrink-0">
-                {heatmap.map((week, wIdx) =>
+                {grid.map((week, wIdx) =>
                   week.map((count, dIdx) => {
-                    const bucket = bucketize(count);
+                    const bucket = isPending ? 0 : bucketize(count);
                     const x = wIdx * (CELL + GAP);
                     const y = dIdx * (CELL + GAP);
                     return (
@@ -122,9 +208,9 @@ export default function ActivityTab({ username }: { username: string }) {
                         height={CELL}
                         rx={2}
                         ry={2}
-                        fill={HEAT_COLORS[bucket]}
-                        className="cursor-pointer"
-                        onMouseEnter={() => setHover({ w: wIdx, d: dIdx, count })}
+                        fill={isPending ? "#f4f4f5" : HEAT_COLORS[bucket]}
+                        className={isPending ? "" : "cursor-pointer"}
+                        onMouseEnter={() => !isPending && setHover({ w: wIdx, d: dIdx, count })}
                         onMouseLeave={() => setHover(null)}
                       />
                     );
@@ -143,7 +229,9 @@ export default function ActivityTab({ username }: { username: string }) {
                     {hover.w + 1}, {dayName(hover.d)}
                   </span>
                 ) : (
-                  <span className="text-zinc-400">Hover a cell for details</span>
+                  <span className="text-zinc-400">
+                    {isPending ? "Loading contribution data…" : "Hover a cell for details"}
+                  </span>
                 )}
               </div>
 
