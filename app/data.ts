@@ -17,10 +17,18 @@ export interface HeatmapMonth {
   week: number;
 }
 
-export const HEATMAP: number[][] = (function () {
+function usernameToSeed(username: string): number {
+  let h = 5381;
+  for (let i = 0; i < username.length; i++) {
+    h = (Math.imul(33, h) ^ username.charCodeAt(i)) >>> 0;
+  }
+  return h || 1;
+}
+
+export function generateHeatmap(username: string): number[][] {
   const weeks = 52;
   const days = 7;
-  let s = 1337;
+  let s = usernameToSeed(username);
   const rand = () => {
     s = ((s * 1664525 + 1013904223) >>> 0);
     return (s & 0xfffffff) / 0xfffffff;
@@ -43,7 +51,7 @@ export const HEATMAP: number[][] = (function () {
     grid.push(col);
   }
   return grid;
-})();
+}
 
 export const HEATMAP_MONTHS: HeatmapMonth[] = [
   { label: "Jun", week: 0 },

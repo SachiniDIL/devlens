@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { HEATMAP, HEATMAP_MONTHS } from "../data";
+import { generateHeatmap, HEATMAP_MONTHS } from "../data";
 
 const HEAT_COLORS = ["#ebedf0", "#9be9a8", "#40c463", "#30a14e", "#216e39"];
 
@@ -26,15 +26,17 @@ function StatTile({ label, value }: { label: string; value: string }) {
   );
 }
 
-export default function ActivityTab() {
+export default function ActivityTab({ username }: { username: string }) {
   const [hover, setHover] = useState<{ w: number; d: number; count: number } | null>(null);
 
-  const total = useMemo(() => HEATMAP.flat().reduce((a, b) => a + b, 0), []);
+  const heatmap = useMemo(() => generateHeatmap(username), [username]);
+
+  const total = useMemo(() => heatmap.flat().reduce((a, b) => a + b, 0), [heatmap]);
 
   const longestStreak = useMemo(() => {
     let best = 0;
     let cur = 0;
-    HEATMAP.forEach((week) => {
+    heatmap.forEach((week) => {
       week.forEach((d) => {
         if (d > 0) {
           cur += 1;
@@ -43,13 +45,13 @@ export default function ActivityTab() {
       });
     });
     return best;
-  }, []);
+  }, [heatmap]);
 
   const busiestDay = useMemo(() => {
     let max = 0;
-    HEATMAP.forEach((w) => w.forEach((d) => (max = Math.max(max, d))));
+    heatmap.forEach((w) => w.forEach((d) => (max = Math.max(max, d))));
     return max;
-  }, []);
+  }, [heatmap]);
 
   const CELL = 12;
   const GAP = 3;
@@ -106,7 +108,7 @@ export default function ActivityTab() {
 
               {/* Cells */}
               <svg width={gridW} height={gridH} className="shrink-0">
-                {HEATMAP.map((week, wIdx) =>
+                {heatmap.map((week, wIdx) =>
                   week.map((count, dIdx) => {
                     const bucket = bucketize(count);
                     const x = wIdx * (CELL + GAP);

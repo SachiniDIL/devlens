@@ -232,7 +232,7 @@ export default function DevLensApp({ initialUsername }: { initialUsername: strin
           ) : tab === "languages" ? (
             <LanguagesTab repos={repos} loading={reposLoading} />
           ) : (
-            <ActivityTab />
+            <ActivityTab username={username} />
           )}
         </div>
       </main>
